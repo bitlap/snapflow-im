@@ -87,6 +87,14 @@ test: test-uniapp test-python test-dart test-flutter test-scala test-benchmark t
 
 check: check-versions check-docs check-layers check-names check-sql lint test
 
+# CI 每个 Scala 工程只启动一次 sbt，复用编译结果；保留原有检查、测试和打包范围。
+ci-scala:
+    cd scala-client && sbt scalafmtCheckAll scalafmtSbtCheck test package
+    cd scala-server && sbt scalafmtCheckAll scalafmtSbtCheck test package
+    cd benchmark && sbt scalafmtCheckAll scalafmtSbtCheck package
+    cd examples/scala-client && sbt scalafmtCheckAll scalafmtSbtCheck compile
+    cd examples/scala-server && sbt scalafmtCheckAll scalafmtSbtCheck compile
+
 build-scala:
     cd scala-client && sbt compile package
     cd scala-server && sbt compile package
