@@ -1,14 +1,65 @@
 name: CI
 on:
   push:
-  pull_request:
-  workflow_dispatch:
+    branches:
+      - main
+  pull_request: null
+  workflow_dispatch: null
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    name: 检测改动范围
+    runs-on: ubuntu-latest
+    outputs:
+      scala: ${{ steps.filter.outputs.scala == 'true' || steps.filter.outputs.shared == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+      flutter: ${{ steps.filter.outputs.flutter == 'true' || steps.filter.outputs.shared == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+      uniapp: ${{ steps.filter.outputs.uniapp == 'true' || steps.filter.outputs.shared == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+      integration: ${{ steps.filter.outputs.integration == 'true' || steps.filter.outputs.shared == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+      ios: ${{ steps.filter.outputs.ios == 'true' || steps.filter.outputs.shared == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: ${{ !(github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')) }}
+        with:
+          base: ${{ github.ref }}
+          predicate-quantifier: every
+          filters: |
+            shared:
+            - '**'
+            - '!**/*.md'
+            - '!LICENSE'
+            - '!NOTICE'
+            - '!scala-client/**'
+            - '!scala-server/**'
+            - '!python-client/**'
+            - '!dart-client/**'
+            - '!flutter-client/**'
+            - '!uniapp-client/**'
+            - '!examples/**'
+            - '!benchmark/**'
+            - '!docs/**/*.{svg,png,jpg,jpeg,webp,pdf}'
+            - '!changelog/**'
+            scala:
+            - '{scala-client,scala-server,examples/scala-client,examples/scala-server,benchmark}/**'
+            - '!**/*.md'
+            flutter:
+            - '{dart-client,flutter-client,examples/dart-client,examples/flutter-client}/**'
+            - '!**/*.md'
+            uniapp:
+            - '{uniapp-client,examples/uniapp-client}/**'
+            - '!**/*.md'
+            integration:
+            - '{scala-client,scala-server,python-client,dart-client,uniapp-client,examples,benchmark}/**'
+            - '!**/*.md'
+            ios:
+            - '{dart-client,flutter-client,examples/flutter-client}/**'
+            - '!**/*.md'
   sql:
     runs-on: ubuntu-latest
     steps:
@@ -25,6 +76,9 @@ jobs:
           node-version: 22
       - run: node --test uniapp-client/test/*.test.js
       - run: python3 tools/pack_uniapp.py
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.uniapp == 'true' }}
   python:
     runs-on: ubuntu-latest
     services:
@@ -36,9 +90,7 @@ jobs:
           POSTGRES_PASSWORD: local-ci-test-only
         ports:
           - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U im_test -d snapflow_im_test"
-          --health-interval 5s --health-timeout 5s --health-retries 10
+        options: --health-cmd "pg_isready -U im_test -d snapflow_im_test" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       SNAPFLOW_IM_TEST_POSTGRES_DSN: postgresql://im_test:local-ci-test-only@127.0.0.1:5432/snapflow_im_test
     timeout-minutes: 15
@@ -46,10 +98,10 @@ jobs:
       - uses: actions/checkout@v6
       - uses: extractions/setup-just@v3
         with:
-          just-version: '1.40.0'
+          just-version: 1.40.0
       - uses: astral-sh/setup-uv@v6
         with:
-          version: '0.11.32'
+          version: 0.11.32
           python-version: '3.11'
       - run: uv sync --project python-client --locked
       - run: just check-versions check-docs check-layers lint-python test-python test-benchmark build-python
@@ -60,14 +112,17 @@ jobs:
       - uses: actions/checkout@v6
       - uses: extractions/setup-just@v3
         with:
-          just-version: '1.40.0'
+          just-version: 1.40.0
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
           cache: sbt
       - uses: sbt/setup-sbt@v1
-      - run: just lint-scala test-scala build-scala
+      - run: just ci-scala
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.scala == 'true' }}
   flutter:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -75,10 +130,10 @@ jobs:
       - uses: actions/checkout@v6
       - uses: extractions/setup-just@v3
         with:
-          just-version: '1.40.0'
+          just-version: 1.40.0
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.6'
+          flutter-version: 3.44.6
           channel: stable
           cache: true
       - run: cd dart-client && dart pub get --enforce-lockfile
@@ -86,6 +141,9 @@ jobs:
       - run: cd flutter-client && flutter pub get --enforce-lockfile
       - run: cd examples/flutter-client && flutter pub get --enforce-lockfile
       - run: just lint-dart test-dart test-flutter build-dart build-flutter
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.flutter == 'true' }}
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -93,7 +151,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: extractions/setup-just@v3
         with:
-          just-version: '1.40.0'
+          just-version: 1.40.0
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -102,11 +160,11 @@ jobs:
       - uses: sbt/setup-sbt@v1
       - uses: astral-sh/setup-uv@v6
         with:
-          version: '0.11.32'
+          version: 0.11.32
           python-version: '3.11'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.6'
+          flutter-version: 3.44.6
           channel: stable
           cache: true
       - run: uv sync --project python-client --locked
@@ -116,6 +174,9 @@ jobs:
         with:
           node-version: 22
       - run: just test-integration benchmark-smoke
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.integration == 'true' }}
   ios-build:
     runs-on: macos-latest
     timeout-minutes: 30
@@ -123,11 +184,38 @@ jobs:
       - uses: actions/checkout@v6
       - uses: extractions/setup-just@v3
         with:
-          just-version: '1.40.0'
+          just-version: 1.40.0
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.6'
+          flutter-version: 3.44.6
           channel: stable
           cache: true
       - run: cd examples/flutter-client && flutter pub get --enforce-lockfile
       - run: just build-ios
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.ios == 'true' }}
+  ci:
+    name: CI 汇总
+    if: ${{ always() }}
+    needs:
+      - changes
+      - sql
+      - uniapp
+      - python
+      - scala
+      - flutter
+      - integration
+      - ios-build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 确认检查结果
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'CHECK'
+          import json, os
+          results = json.loads(os.environ['RESULTS'])
+          assert results['changes']['result'] == 'success', results
+          assert all(job['result'] in ('success', 'skipped') for job in results.values()), results
+          CHECK
